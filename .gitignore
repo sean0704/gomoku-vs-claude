@@ -1,0 +1,7 @@
+# 只在本機使用的金鑰測試頁，不上傳
+api-key-test.html
+
+# 任何可能放金鑰的檔案
+.env
+.env.*
+.DS_Store

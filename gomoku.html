@@ -1,0 +1,1007 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<!-- 瀏覽器層級的限制：這個頁面只允許連線到 api.anthropic.com，其他網址一律被擋下 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://api.anthropic.com; img-src data:; form-action 'none'; base-uri 'none'">
+<title>五子棋：人類 vs AI</title>
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #2b2140; --muted: #6b6480; --card: #ffffff; --line: #e6def5;
+    --coral: #ff6b6b; --sun: #ffc93c; --teal: #1fb6a6; --grape: #7a5cff; --sky: #4cc9f0;
+    --shadow: 0 10px 0 rgba(43, 33, 64, .08), 0 18px 40px rgba(43, 33, 64, .12);
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", -apple-system, sans-serif;
+    margin: 0; padding: 22px; line-height: 1.55; color: var(--ink); min-height: 100vh;
+    background:
+      radial-gradient(circle at 12% 8%, #ffe3a3 0 14%, transparent 15%),
+      radial-gradient(circle at 88% 14%, #c9f2ec 0 11%, transparent 12%),
+      radial-gradient(circle at 80% 92%, #ffd1d1 0 16%, transparent 17%),
+      radial-gradient(circle at 6% 86%, #dcd3ff 0 12%, transparent 13%),
+      #fff8ec;
+    background-attachment: fixed;
+  }
+  header { max-width: 1100px; margin: 0 auto 16px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  h1 { font-size: 1.9rem; margin: 0; letter-spacing: .02em; font-weight: 900; }
+  h1 .vs { display: inline-block; color: #fff; background: var(--coral); border-radius: 999px; padding: 0 12px; margin: 0 6px; transform: rotate(-6deg); font-size: 1.2rem; vertical-align: middle; box-shadow: 0 4px 0 #d94b4b; }
+  .sub { color: var(--muted); font-size: .9rem; margin: 0; flex-basis: 100%; }
+
+  /* 左欄（棋盤）的寬度跟著視窗高度縮放，讓整個棋盤不用捲動就看得到；
+     頭像、垃圾話、狀態與按鈕放在右欄最上方，永遠在第一個畫面內 */
+  .wrap { max-width: 1200px; margin: 0 auto; display: grid; grid-template-columns: clamp(320px, calc(100vh - 155px), 640px) minmax(300px, 1fr); gap: 22px; align-items: start; }
+  .talkBlock { margin-bottom: 18px; }
+  .talkBlock .talk { margin-top: 0; }
+  @media (max-width: 760px) {
+    .wrap { grid-template-columns: 1fr; }
+    /* 單欄時把對話區固定在畫面底部，下棋時一樣看得到 */
+    .talkBlock { position: sticky; bottom: 8px; z-index: 5; background: #fff8ec; border: 3px solid var(--ink); border-radius: 22px; padding: 12px; order: 2; }
+  }
+  @media (max-height: 760px) {
+    body { padding: 12px 18px; }
+    header { margin-bottom: 8px; }
+    h1 { font-size: 1.45rem; }
+    .sub { display: none; }
+    .players { margin-bottom: 8px; }
+    .player { padding: 5px 10px; }
+    .card { padding: 12px; }
+    .boardCard { padding: 8px; }
+  }
+
+  .card { background: var(--card); border: 3px solid var(--ink); border-radius: 22px; padding: 16px; box-shadow: var(--shadow); }
+  .card + .card { margin-top: 18px; }
+  .card h2 { font-size: 1.05rem; margin: 0 0 10px; font-weight: 900; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--ink); display: inline-block; }
+
+  /* 對戰雙方 */
+  .players { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; margin-bottom: 12px; }
+  .player { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 3px solid var(--ink); border-radius: 16px; background: #fff; transition: transform .2s, background .2s; }
+  .player.right { flex-direction: row-reverse; text-align: right; }
+  .player.active { background: var(--sun); transform: translateY(-3px) rotate(-1deg); box-shadow: 0 6px 0 var(--ink); }
+  .player.right.active { transform: translateY(-3px) rotate(1deg); }
+  .player .name { font-weight: 900; }
+  .player .small { font-size: .78rem; color: var(--muted); }
+  .player.active .small { color: var(--ink); }
+  .stone { width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--ink); flex: none; }
+  .stone.b { background: radial-gradient(circle at 35% 30%, #777, #111 70%); }
+  .stone.w { background: radial-gradient(circle at 35% 30%, #fff, #d6d6d6 80%); }
+  .score { font-weight: 900; font-size: 1.5rem; padding: 0 6px; white-space: nowrap; }
+
+  .boardCard { padding: 12px; background: var(--teal); }
+  canvas#board { width: 100%; height: auto; display: block; border-radius: 14px; border: 3px solid var(--ink); cursor: pointer; touch-action: manipulation; }
+  canvas#board.wait { cursor: progress; }
+  .shake { animation: shake .5s; }
+  @keyframes shake { 0%,100% { transform: translateX(0); } 20% { transform: translateX(-8px) rotate(-1deg); } 40% { transform: translateX(8px) rotate(1deg); } 60% { transform: translateX(-5px); } 80% { transform: translateX(5px); } }
+
+  /* Claude 的對話框 */
+  .talk { display: flex; gap: 12px; align-items: flex-end; margin-top: 16px; }
+  .avatar { width: 62px; height: 62px; flex: none; border-radius: 20px; border: 3px solid var(--ink); background: var(--grape); position: relative; box-shadow: 0 5px 0 var(--ink); }
+  .avatar::before, .avatar::after { content: ""; position: absolute; top: 20px; width: 9px; height: 12px; background: #fff; border-radius: 50%; }
+  .avatar::before { left: 15px; } .avatar::after { right: 15px; }
+  .avatar .mouth { position: absolute; left: 50%; bottom: 12px; width: 22px; height: 7px; margin-left: -11px; background: #fff; border-radius: 0 0 12px 12px; transform-origin: top; }
+  .avatar .badge { position: absolute; right: -10px; top: -10px; min-width: 26px; height: 26px; padding: 0 4px; border-radius: 13px; border: 2px solid var(--ink); background: var(--sun); color: var(--ink); font-size: .8rem; font-weight: 900; display: flex; align-items: center; justify-content: center; }
+  .charSelect { width: auto; flex: 1 1 150px; margin-top: 0; font-weight: 900; border-width: 3px; border-radius: 14px; box-shadow: 0 4px 0 var(--ink); }
+  .avatar.talking { animation: bob .35s infinite alternate; }
+  .avatar.talking .mouth { animation: chomp .22s infinite alternate; }
+  .avatar.thinking { animation: tilt 1s infinite alternate ease-in-out; }
+  @keyframes bob { to { transform: translateY(-4px) rotate(-3deg); } }
+  @keyframes chomp { to { transform: scaleY(2.1); } }
+  @keyframes tilt { from { transform: rotate(-6deg); } to { transform: rotate(6deg); } }
+  .bubble { position: relative; flex: 1; background: #fff; border: 3px solid var(--ink); border-radius: 18px; padding: 12px 16px; font-size: 1.12rem; font-weight: 700; min-height: 62px; display: flex; align-items: center; cursor: pointer; box-shadow: 0 5px 0 var(--ink); }
+  .bubble::before { content: ""; position: absolute; left: -13px; bottom: 16px; border: 9px solid transparent; border-right-color: var(--ink); border-left: 0; }
+  .bubble.idle { color: var(--muted); font-weight: 500; }
+  .bubble.pop { animation: pop .35s cubic-bezier(.3, 1.6, .5, 1); }
+  @keyframes pop { from { transform: scale(.8) rotate(-2deg); opacity: .3; } to { transform: scale(1); opacity: 1; } }
+  .dots span { display: inline-block; width: 8px; height: 8px; margin-left: 4px; border-radius: 50%; background: var(--grape); animation: hop .6s infinite alternate; }
+  .dots span:nth-child(2) { animation-delay: .15s; } .dots span:nth-child(3) { animation-delay: .3s; }
+  @keyframes hop { to { transform: translateY(-7px); } }
+
+  .status { font-weight: 900; margin: 14px 0 4px; min-height: 1.6em; font-size: 1.05rem; }
+  .status.err { color: #c62828; }
+  .status.win { color: #0e8f6f; font-size: 1.3rem; }
+
+  label { display: block; margin-top: 12px; font-weight: 800; font-size: .88rem; }
+  input, select { font: inherit; width: 100%; margin-top: 4px; padding: 8px 10px; border: 2px solid var(--ink); border-radius: 12px; background: #fffdf7; color: var(--ink); }
+  button { font: inherit; font-weight: 900; padding: 9px 16px; border: 3px solid var(--ink); border-radius: 14px; background: var(--sun); color: var(--ink); cursor: pointer; box-shadow: 0 4px 0 var(--ink); transition: transform .08s, box-shadow .08s; }
+  button:hover { transform: translateY(-1px); }
+  button:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--ink); }
+  button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+  button.alt { background: #fff; } button.hot { background: var(--coral); color: #fff; } button.cool { background: var(--sky); }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+  .note { font-size: .8rem; color: var(--muted); margin: 6px 0 0; }
+  #retryBox { display: none; }
+
+  /* token 用量 */
+  .usageCard { background: #fff3c4; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 10px; }
+  .tile { background: #fff; border: 2px solid var(--ink); border-radius: 14px; padding: 8px 10px; }
+  .tile .k { font-size: .75rem; color: var(--muted); font-weight: 700; }
+  .tile .v { font-size: 1.35rem; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .tile .u { font-size: .72rem; color: var(--muted); }
+  .tile.big { grid-column: 1 / -1; background: var(--ink); color: #fff; display: flex; justify-content: space-between; align-items: center; }
+  .tile.big .k, .tile.big .u { color: #d8d0f0; }
+  .tile.big .v { font-size: 1.7rem; color: var(--sun); }
+  .tile.flash { animation: flash .6s; }
+  @keyframes flash { 0% { transform: scale(1.06); background: var(--sun); } 100% { transform: scale(1); } }
+  .live { display: inline-block; font-size: .72rem; font-weight: 900; padding: 1px 8px; border-radius: 999px; background: #ddd; color: #555; }
+  .live.on { background: var(--coral); color: #fff; animation: blink 1s infinite alternate; }
+  @keyframes blink { to { opacity: .55; } }
+
+  #log { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow: auto; font-size: .9rem; }
+  #log li { padding: 6px 0; border-bottom: 2px dashed var(--line); }
+  #log li:last-child { border-bottom: 0; }
+  .tag { display: inline-block; font-size: .72rem; font-weight: 900; padding: 0 8px; border-radius: 10px; border: 2px solid var(--ink); margin-right: 6px; background: var(--grape); color: #fff; }
+  .tag.local { background: #fff; color: var(--ink); }
+
+  #confetti { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<canvas id="confetti"></canvas>
+
+<header>
+  <h1>五子棋 <span class="vs">VS</span> <span id="oppTitle">嘴砲哥</span></h1>
+  <p class="sub">15×15 棋盤，黑棋先下，先在直、橫或斜線連成五子（含以上）者獲勝。右邊可以選對手的個性。</p>
+</header>
+
+<div class="wrap">
+  <div>
+    <div class="players">
+      <div id="pHuman" class="player">
+        <span id="humanStone" class="stone b"></span>
+        <div><div class="name">你</div><div class="small" id="humanTurn">輪到你</div></div>
+      </div>
+      <div class="score"><span id="winsHuman">0</span> : <span id="winsAi">0</span></div>
+      <div id="pAi" class="player right">
+        <span id="aiStone" class="stone w"></span>
+        <div><div class="name" id="aiName">嘴砲哥</div><div class="small" id="aiTurn">等你下</div></div>
+      </div>
+    </div>
+
+    <div id="boardCard" class="card boardCard">
+      <canvas id="board" width="620" height="620" aria-label="五子棋棋盤"></canvas>
+    </div>
+  </div>
+
+  <div>
+    <div class="talkBlock">
+    <div class="talk">
+      <div id="avatar" class="avatar" aria-hidden="true"><span class="mouth"></span><span id="avatarBadge" class="badge"></span></div>
+      <div id="bubble" class="bubble idle" role="status" aria-live="polite" title="點一下可以再聽一次"></div>
+    </div>
+
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+    <div id="retryBox" class="row">
+      <button id="retry" class="hot" type="button">重試讓對手下這一手</button>
+      <button id="localMove" class="alt" type="button">這一手改用本機規則代下</button>
+    </div>
+    <div class="row">
+      <button id="newGame" type="button">新的一局</button>
+      <button id="undo" class="alt" type="button">悔棋</button>
+      <button id="voiceToggle" class="cool" type="button" aria-pressed="true">語音：開</button>
+      <select id="character" class="charSelect" aria-label="對戰角色"></select>
+    </div>
+    <p class="note" id="charNote"></p>
+    </div>
+
+    <div class="card usageCard">
+      <h2><span class="dot" style="background:var(--coral)"></span>Token 用量 <span id="live" class="live">待命</span></h2>
+      <div class="tiles">
+        <div class="tile big" id="tCost">
+          <div><div class="k">本局估計花費</div><div class="u" id="sessionLine">本分頁累計 NT$0.000（0 次請求）</div></div>
+          <div class="v" id="gameCost">NT$0.000</div>
+        </div>
+        <div class="tile" id="tMoveIn"><div class="k">這一手・輸入</div><div class="v" id="moveIn">0</div><div class="u">tokens</div></div>
+        <div class="tile" id="tMoveOut"><div class="k">這一手・輸出</div><div class="v" id="moveOut">0</div><div class="u">tokens（含思考）</div></div>
+        <div class="tile" id="tGameIn"><div class="k">本局・輸入</div><div class="v" id="gameIn">0</div><div class="u">tokens</div></div>
+        <div class="tile" id="tGameOut"><div class="k">本局・輸出</div><div class="v" id="gameOut">0</div><div class="u">tokens（含思考）</div></div>
+      </div>
+      <label for="fx">匯率（1 美金換多少新台幣）</label>
+      <input id="fx" type="number" inputmode="decimal" min="1" step="0.01" value="33">
+      <p class="note">數字在 Claude 每次回覆的當下更新。花費是依各模型的美金牌價估算後，再用上面的匯率換成新台幣；你的額度實際是以美金扣款，金額以 Console 的帳單頁為準。</p>
+    </div>
+
+    <div class="card">
+      <h2><span class="dot" style="background:var(--teal)"></span>設定</h2>
+      <label for="key">API 金鑰</label>
+      <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-...">
+      <p class="note">
+        金鑰只留在這個分頁的記憶體裡，不會寫入檔案、localStorage 或 cookie；關閉或重新整理分頁就消失。
+        請求只會送到 api.anthropic.com。請勿把金鑰直接寫進這個檔案。
+      </p>
+      <div class="row"><button id="clearKey" class="alt" type="button">清除金鑰</button></div>
+
+      <label for="model">Claude 模型</label>
+      <select id="model">
+        <option value="claude-haiku-5-5">claude-haiku-5-5（預設，最便宜）</option>
+        <option value="claude-sonnet-5-5">claude-sonnet-5-5（較強、較貴）</option>
+        <option value="claude-opus-5-5">claude-opus-5-5（更強、更貴）</option>
+        <option value="claude-fable-5-2">claude-fable-5-2（最強、最貴）</option>
+      </select>
+
+      <label for="effort">思考深度</label>
+      <select id="effort">
+        <option value="low">低（回應快、花費少）</option>
+        <option value="medium">中</option>
+        <option value="high">高（棋力較好、較慢較貴）</option>
+      </select>
+
+      <label for="first">誰先下（黑棋）</label>
+      <select id="first">
+        <option value="human">我先下（我執黑）</option>
+        <option value="ai">對手先下（我執白）</option>
+      </select>
+
+      <label for="voice">語音（對手的話用哪個聲音唸）</label>
+      <select id="voice"></select>
+      <p class="note" id="voiceNote">只使用這台電腦內建的語音，對手說的話不會為了發音被送到任何網站。</p>
+      <p class="note">模型與思考深度隨時可改，下一手生效；「誰先下」在按「新的一局」後生效。</p>
+    </div>
+
+    <div class="card">
+      <h2><span class="dot" style="background:var(--grape)"></span>對手發言紀錄</h2>
+      <ul id="log"><li class="note">尚無紀錄。</li></ul>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ===== 常數與狀態 =====
+const N = 15, EMPTY = 0, BLACK = 1, WHITE = 2;
+const DIRS = [[0, 1], [1, 0], [1, 1], [1, -1]];
+const API_URL = "https://api.anthropic.com/v1/messages";
+// 每百萬 tokens 的美金牌價 [輸入, 輸出]，只用來估算花費
+const PRICE = {
+  "claude-opus-5-5": [4, 20],
+  "claude-sonnet-5-5": [2, 10],
+  "claude-haiku-5-5": [0.1, 0.5],
+  "claude-fable-5-2": [8, 40]
+};
+const $ = (id) => document.getElementById(id);
+const REDUCED = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const zeroUsage = () => ({ input: 0, output: 0, cost: 0 });
+const S = {
+  board: null, history: [], humanColor: BLACK, aiColor: WHITE,
+  turn: BLACK, over: false, winLine: null, busy: false, counted: false,
+  gameId: 0, controller: null, usage: zeroUsage(), move: zeroUsage(),
+  hover: null, pop: null
+};
+// 以下只存在分頁記憶體，重新整理就歸零
+const SESSION = { usage: zeroUsage(), requests: 0, wins: { human: 0, ai: 0 } };
+
+// ===== 棋盤規則（純函式） =====
+function newBoard() { return Array.from({ length: N }, () => new Array(N).fill(EMPTY)); }
+function inside(r, c) { return r >= 0 && r < N && c >= 0 && c < N; }
+function other(p) { return p === BLACK ? WHITE : BLACK; }
+
+// 回傳通過 (r,c) 的五連（含以上）座標陣列，沒有則回傳 null
+function findWin(board, r, c) {
+  const p = board[r][c];
+  if (p === EMPTY) return null;
+  for (const [dr, dc] of DIRS) {
+    const cells = [[r, c]];
+    for (const s of [1, -1]) {
+      let rr = r + dr * s, cc = c + dc * s;
+      while (inside(rr, cc) && board[rr][cc] === p) { cells.push([rr, cc]); rr += dr * s; cc += dc * s; }
+    }
+    if (cells.length >= 5) return cells;
+  }
+  return null;
+}
+
+// 假設 p 下在 (r,c)，回傳某方向的連子數與兩端開口數
+function lineInfo(board, r, c, dr, dc, p) {
+  let count = 1, open = 0;
+  for (const s of [1, -1]) {
+    let rr = r + dr * s, cc = c + dc * s;
+    while (inside(rr, cc) && board[rr][cc] === p) { count++; rr += dr * s; cc += dc * s; }
+    if (inside(rr, cc) && board[rr][cc] === EMPTY) open++;
+  }
+  return { count, open };
+}
+
+function scoreCell(board, r, c, p) {
+  let total = 0;
+  for (const [dr, dc] of DIRS) {
+    const { count, open } = lineInfo(board, r, c, dr, dc, p);
+    if (count >= 5) total += 100000;
+    else if (open === 0) total += 0;
+    else if (count === 4) total += open === 2 ? 10000 : 1000;
+    else if (count === 3) total += open === 2 ? 1000 : 100;
+    else if (count === 2) total += open === 2 ? 100 : 10;
+    else total += open;
+  }
+  return total;
+}
+
+// 已有棋子周圍兩格內的空點；空棋盤則回傳天元
+function candidates(board) {
+  const seen = new Set(), out = [];
+  let any = false;
+  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+    if (board[r][c] === EMPTY) continue;
+    any = true;
+    for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) {
+      const rr = r + dr, cc = c + dc;
+      if (!inside(rr, cc) || board[rr][cc] !== EMPTY) continue;
+      const k = rr * N + cc;
+      if (!seen.has(k)) { seen.add(k); out.push([rr, cc]); }
+    }
+  }
+  if (!any) return [[7, 7]];
+  return out;
+}
+
+// 本機備援規則：攻守評分取最高
+function localBestMove(board, me) {
+  const opp = other(me);
+  let best = null, bestScore = -1;
+  for (const [r, c] of candidates(board)) {
+    const sc = scoreCell(board, r, c, me) + 0.9 * scoreCell(board, r, c, opp);
+    if (sc > bestScore) { bestScore = sc; best = [r, c]; }
+  }
+  return best;
+}
+
+// 找出 p 的「下了就五連」與「下了就活四」的點，提供給 Claude 當參考
+function threats(board, p) {
+  const win = [], openFour = [];
+  for (const [r, c] of candidates(board)) {
+    let isWin = false, isOpen4 = false;
+    for (const [dr, dc] of DIRS) {
+      const { count, open } = lineInfo(board, r, c, dr, dc, p);
+      if (count >= 5) isWin = true;
+      else if (count === 4 && open === 2) isOpen4 = true;
+    }
+    if (isWin) win.push([r, c]); else if (isOpen4) openFour.push([r, c]);
+  }
+  return { win, openFour };
+}
+
+function isFull(board) { return board.every(row => row.every(v => v !== EMPTY)); }
+
+// ===== 給 Claude 的提示內容 =====
+const fmt = (cells) => cells.length ? cells.map(([r, c]) => `(${r + 1},${c + 1})`).join(" ") : "none";
+
+function boardText(board) {
+  const lines = ["     " + Array.from({ length: N }, (_, i) => String(i + 1).padStart(2)).join(" ")];
+  for (let r = 0; r < N; r++) {
+    lines.push(String(r + 1).padStart(3) + "  " + board[r].map(v => (v === BLACK ? " X" : v === WHITE ? " O" : " .")).join(" "));
+  }
+  return lines.join("\n");
+}
+
+// ===== 對手個性 =====
+// 三種個性都由 Claude 扮演，只影響說話方式，不影響棋力
+const CHARACTERS = {
+  trash: {
+    name: "嘴砲哥", badge: "砲", color: "#7a5cff", pitch: 1.15, rate: 1.12,
+    note: "狂噴垃圾話：嘴賤、愛炫耀，輸了也死不認。",
+    idle: "來啊，讓我看看你有多少本事。", think: "讓我想想怎麼修理你",
+    aiWin: "嘴砲哥贏了，他現在一定很得意。", humanWin: "你贏了！嘴砲哥嘴再硬也沒用。",
+    persona: "You are a relentless trash-talker: cocky, sharp-tongued and loud, like a friend who cannot stop ribbing you over a board game. Write one or two short, punchy sentences. Mock the opponent's last move, brag about your own threat, and when you are being forced to block or are clearly losing, be a defiant sore loser who refuses to admit it."
+  },
+  flatter: {
+    name: "吹捧哥", badge: "捧", color: "#f2994a", pitch: 1.35, rate: 1.1,
+    note: "瘋狂吹捧對手：你下什麼他都驚為天人，就算他正在贏你也一樣。",
+    idle: "天啊，能跟您下棋是我三生有幸，您請先！", think: "容我好好拜讀一下您這手神作",
+    aiWin: "吹捧哥贏了，還堅持說全是你教得好。", humanWin: "你贏了！吹捧哥正在起立鼓掌。",
+    persona: "You are an over-the-top flatterer who worships the opponent. Write one or two short sentences of absurdly excessive praise for the opponent's last move, however ordinary or bad it actually was, with wildly inflated comparisons and gushing admiration. Never insult or mock. The comedy is the contrast: you still play ruthlessly well, so when you block them or build a winning threat, apologise profusely and credit it all to what you learned from their brilliance, and when you are losing, be thrilled and honoured to witness such genius."
+  },
+  cold: {
+    name: "人狠哥", badge: "狠", color: "#34495e", pitch: 0.6, rate: 0.85,
+    note: "人狠話不多：每手只丟下幾個字，不解釋、不廢話。",
+    idle: "下。", think: "",
+    aiWin: "人狠哥贏了，他什麼都沒多說。", humanWin: "你贏了！人狠哥只是點了點頭。",
+    persona: "You are a cold, ruthless player of very few words. Say one terse phrase of at most six Chinese characters: a flat verdict, a quiet threat or a dismissive remark, with no explanation, no jokes and no exclamation. When you are losing, say even less and never complain. The menace comes from how little you say."
+  }
+};
+const DEFAULT_CHAR = "trash";
+const currentChar = () => CHARACTERS[$("character").value] || CHARACTERS[DEFAULT_CHAR];
+
+const SYSTEM_BASE = [
+  "You are playing Gomoku (five in a row) against a human on a 15x15 board.",
+  "Rules: players alternate placing one stone on an empty intersection; the first to get five or more of their own stones in an unbroken horizontal, vertical or diagonal line wins. There are no forbidden moves.",
+  "Coordinates are (row, col), both 1-15. Row 1 is the top edge, col 1 is the left edge. In the diagram X is black, O is white and . is empty.",
+  "Play to win. In order of priority: complete your own five; block the opponent's five; make or block an open four; build open threes and double threats; otherwise play close to existing stones and toward the centre.",
+  "Each turn you are given locally computed tactical hints. They are reliable for immediate fives and open fours but do not cover everything, so read the board yourself as well.",
+  "You must choose an EMPTY intersection. Reply with the JSON object only: row and col are integers from 1 to 15, and taunt is the line you say out loud to the opponent as you make this move."
+];
+const SYSTEM_TAUNT = [
+  "The line must react to what is actually happening on the board right now (the opponent's last move, a threat, who is ahead) in the personality described above, and stay within the length that personality sets. The personality affects only how you talk; always play the strongest move you can. Never repeat an earlier line and do not just describe the move.",
+  "The line is read aloud by a text-to-speech voice, so write it the way it would be spoken: no coordinates, no digits, no emoji, no brackets and no symbols such as the wave dash.",
+  "Keep it playful: comment on the moves and the play, never on the person's identity, appearance or intelligence in a hurtful way, and use no profanity or slurs.",
+  "Write the line in Traditional Chinese characters only, in colloquial Taiwanese Mandarin. Never use Simplified Chinese characters."
+];
+function buildSystemPrompt(ch) {
+  return [...SYSTEM_BASE, "Your personality when you speak: " + ch.persona, ...SYSTEM_TAUNT].join("\n");
+}
+
+const MOVE_SCHEMA = {
+  type: "object",
+  properties: {
+    row: { type: "integer" },
+    col: { type: "integer" },
+    taunt: { type: "string" }
+  },
+  required: ["row", "col", "taunt"],
+  additionalProperties: false
+};
+
+function buildUserMessage(board, history, me, rejected) {
+  const opp = other(me);
+  const name = (p) => (p === BLACK ? "black (X)" : "white (O)");
+  const stones = (p) => history.filter(m => m.p === p).map(m => `(${m.r + 1},${m.c + 1})`).join(" ") || "none";
+  const mine = threats(board, me), theirs = threats(board, opp);
+  const last = history[history.length - 1];
+  const parts = [
+    `You are ${name(me)}. The opponent is ${name(opp)}. It is your move (move number ${history.length + 1}).`,
+    last ? `Opponent's last move: (${last.r + 1},${last.c + 1}).` : "The board is empty; you move first.",
+    "",
+    "Board:",
+    boardText(board),
+    "",
+    `Black stones in order: ${stones(BLACK)}`,
+    `White stones in order: ${stones(WHITE)}`,
+    "",
+    "Tactical hints (row,col):",
+    `- Your immediate winning points: ${fmt(mine.win)}`,
+    `- Opponent's immediate winning points (block now unless you can win): ${fmt(theirs.win)}`,
+    `- Points where you would make an open four: ${fmt(mine.openFour)}`,
+    `- Points where the opponent would make an open four: ${fmt(theirs.openFour)}`
+  ];
+  // 每次請求都是獨立的，模型不記得自己說過什麼，所以把最近幾句垃圾話附上，避免重複
+  const said = history.filter(m => m.by === "claude" && m.reason).slice(-6).map(m => `- ${m.reason}`);
+  if (said.length) parts.push("", "Lines you have already said (do not reuse their phrases, punchlines or sentence patterns):", ...said);
+  if (rejected) parts.push("", `Your previous answer (${rejected.row},${rejected.col}) was rejected: ${rejected.why}. Choose a different, empty intersection.`);
+  return parts.join("\n");
+}
+
+// ===== 呼叫 Claude API =====
+class ApiError extends Error {}
+
+function addUsage(model, usage) {
+  const input = (usage.input_tokens || 0) + (usage.cache_read_input_tokens || 0) + (usage.cache_creation_input_tokens || 0);
+  const output = usage.output_tokens || 0;
+  const [pi, po] = PRICE[model] || [0, 0];
+  const cost = (input * pi + output * po) / 1e6;
+  for (const u of [S.move, S.usage, SESSION.usage]) { u.input += input; u.output += output; u.cost += cost; }
+  SESSION.requests++;
+  renderUsage(true);
+}
+
+async function requestMove(key, signal, rejected, ch) {
+  const model = $("model").value;
+  const body = {
+    model,
+    max_tokens: 16000,
+    system: buildSystemPrompt(ch),
+    output_config: {
+      effort: $("effort").value,
+      format: { type: "json_schema", schema: MOVE_SCHEMA }
+    },
+    messages: [{ role: "user", content: buildUserMessage(S.board, S.history, S.aiColor, rejected) }]
+  };
+  let res;
+  try {
+    res = await fetch(API_URL, {
+      method: "POST",
+      signal,
+      referrerPolicy: "no-referrer",
+      headers: {
+        "x-api-key": key,
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+        // 瀏覽器直接呼叫 API 必須帶這個標頭
+        "anthropic-dangerous-direct-browser-access": "true"
+      },
+      body: JSON.stringify(body)
+    });
+  } catch (e) {
+    if (e.name === "AbortError") throw e;
+    throw new ApiError("無法連線到 api.anthropic.com（可能是網路、VPN 或防火牆）。");
+  }
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* 非 JSON 回應 */ }
+  if (!res.ok) {
+    const detail = data && data.error ? `${data.error.type}：${data.error.message}` : `HTTP ${res.status}`;
+    const hint = res.status === 401 ? "金鑰無效或已過期。" : res.status === 429 ? "請求太頻繁，稍後再試。" : res.status === 529 ? "服務忙碌中，稍後再試。" : "";
+    throw new ApiError(`API 回應錯誤（${res.status}）${hint} ${detail}`);
+  }
+  if (data.usage) addUsage(model, data.usage);
+  if (data.stop_reason === "refusal") throw new ApiError("模型拒絕了這次請求。");
+  if (data.stop_reason === "max_tokens") throw new ApiError("模型的回覆被截斷，請重試或降低思考深度。");
+  const text = (data.content || []).filter(b => b.type === "text").map(b => b.text).join("");
+  let move;
+  try { move = JSON.parse(text); } catch (e) { throw new ApiError("模型的回覆不是有效的 JSON。"); }
+  return move;
+}
+
+function validateMove(move) {
+  if (!move || !Number.isInteger(move.row) || !Number.isInteger(move.col)) return "row and col must be integers";
+  if (move.row < 1 || move.row > N || move.col < 1 || move.col > N) return "the coordinates are outside 1-15";
+  if (S.board[move.row - 1][move.col - 1] !== EMPTY) return "that intersection is already occupied";
+  return null;
+}
+
+// ===== 語音（只用本機語音，文字不會送到任何網站） =====
+const Voice = { on: true, list: [], supported: "speechSynthesis" in window };
+
+function loadVoices() {
+  if (!Voice.supported) return;
+  const norm = (v) => v.lang.replace("_", "-").toLowerCase();
+  // localService 為 false 的語音會把文字送到雲端合成，這裡一律排除
+  const zh = speechSynthesis.getVoices().filter(v => v.localService && norm(v).startsWith("zh"));
+  const rank = (v) => (norm(v).startsWith("zh-tw") ? 0 : norm(v).startsWith("zh-hk") ? 2 : 1);
+  zh.sort((a, b) => rank(a) - rank(b));
+  Voice.list = zh;
+  const sel = $("voice"), keep = sel.value;
+  sel.textContent = "";
+  for (const v of zh) {
+    const o = document.createElement("option");
+    o.value = v.name; o.textContent = `${v.name}（${v.lang}）`;
+    sel.appendChild(o);
+  }
+  if (keep && zh.some(v => v.name === keep)) sel.value = keep;
+  if (!zh.length) {
+    const o = document.createElement("option"); o.textContent = "找不到本機中文語音"; sel.appendChild(o);
+    $("voiceNote").textContent = "這台電腦沒有可用的本機中文語音，所以對手的話只會顯示文字。可到系統設定的「輔助使用 › 語音內容」下載中文語音。";
+  } else {
+    // 語音清單是非同步載入的，第一次可能是空的，載到之後要把提示改回來
+    $("voiceNote").textContent = "只使用這台電腦內建的語音，對手說的話不會為了發音被送到任何網站。";
+  }
+  sel.disabled = !zh.length;
+}
+
+function speak(text, ch) {
+  ch = ch || currentChar();
+  if (!Voice.supported || !Voice.on || !text) return;
+  const v = Voice.list.find(x => x.name === $("voice").value) || Voice.list[0];
+  if (!v) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.voice = v; u.lang = v.lang; u.rate = ch.rate; u.pitch = ch.pitch;
+  u.onstart = () => $("avatar").classList.add("talking");
+  u.onend = u.onerror = () => $("avatar").classList.remove("talking");
+  speechSynthesis.speak(u);
+}
+
+function stopSpeaking() {
+  if (Voice.supported) speechSynthesis.cancel();
+  $("avatar").classList.remove("talking");
+}
+
+// 落子的「喀」一聲，用 Web Audio 當場合成，不載入任何音檔
+let audioCtx = null;
+function tock(high) {
+  if (!Voice.on) return;
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = audioCtx.currentTime;
+    o.type = "triangle"; o.frequency.setValueAtTime(high ? 520 : 380, t);
+    o.frequency.exponentialRampToValueAtTime(140, t + 0.09);
+    g.gain.setValueAtTime(0.25, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+    o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t + 0.13);
+  } catch (e) { /* 沒有音訊裝置就略過 */ }
+}
+
+// ===== 對局流程 =====
+function place(r, c, p, by, reason) {
+  S.board[r][c] = p;
+  S.history.push({ r, c, p, by, reason: reason || "" });
+  S.pop = { r, c, start: performance.now() };
+  tock(p === S.humanColor);
+  const line = findWin(S.board, r, c);
+  if (line) { S.over = true; S.winLine = line; }
+  else if (isFull(S.board)) { S.over = true; }
+  else { S.turn = other(p); }
+  if (S.over && S.winLine && !S.counted) {
+    S.counted = true;
+    if (p === S.humanColor) { SESSION.wins.human++; confetti(); }
+    else { SESSION.wins.ai++; shakeBoard(); }
+  }
+}
+
+function startGame() {
+  if (S.controller) S.controller.abort();
+  stopSpeaking(); stopThinking();
+  S.gameId++;
+  S.board = newBoard(); S.history = []; S.over = false; S.winLine = null; S.busy = false; S.counted = false;
+  S.usage = zeroUsage(); S.move = zeroUsage(); S.hover = null; S.pop = null;
+  const humanFirst = $("first").value === "human";
+  S.humanColor = humanFirst ? BLACK : WHITE;
+  S.aiColor = other(S.humanColor);
+  S.turn = BLACK;
+  showRetry(false);
+  render();
+  renderUsage(false);
+  if (S.turn === S.aiColor) aiTurn();
+}
+
+let thinkTimer = null;
+function startThinking(ch) {
+  const t0 = performance.now(), b = $("bubble");
+  $("avatar").classList.add("thinking");
+  $("live").textContent = "請求中"; $("live").classList.add("on");
+  b.className = "bubble idle";
+  const tick = () => {
+    b.textContent = `${ch.think ? ch.think + " " : ""}${((performance.now() - t0) / 1000).toFixed(1)} 秒`;
+    const d = document.createElement("span"); d.className = "dots";
+    d.appendChild(document.createElement("span")); d.appendChild(document.createElement("span")); d.appendChild(document.createElement("span"));
+    b.appendChild(d);
+  };
+  tick();
+  thinkTimer = setInterval(tick, 100);
+}
+function stopThinking() {
+  if (thinkTimer) { clearInterval(thinkTimer); thinkTimer = null; }
+  $("avatar").classList.remove("thinking");
+  $("live").textContent = "待命"; $("live").classList.remove("on");
+}
+
+async function aiTurn() {
+  if (S.over || S.turn !== S.aiColor || S.busy) return;
+  const key = $("key").value.trim();
+  if (!key) { showRetry(true); render(); setStatus("請先在右側填入 API 金鑰，再按「重試」讓對手下這一手。", "err"); return; }
+  const myGame = S.gameId;
+  S.busy = true; S.move = zeroUsage(); showRetry(false); render(); renderUsage(false);
+  const ch = currentChar();
+  setStatus(`${ch.name} 思考中…`);
+  startThinking(ch);
+  S.controller = new AbortController();
+  try {
+    let rejected = null, move = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const m = await requestMove(key, S.controller.signal, rejected, ch);
+      if (myGame !== S.gameId) return;
+      const why = validateMove(m);
+      if (!why) { move = m; break; }
+      rejected = { row: m && m.row, col: m && m.col, why };
+    }
+    stopThinking();
+    if (move) {
+      const taunt = String(move.taunt || "");
+      place(move.row - 1, move.col - 1, S.aiColor, "claude", taunt);
+      S.history[S.history.length - 1].who = ch.name;
+      speak(taunt, ch);
+    } else {
+      const [r, c] = localBestMove(S.board, S.aiColor);
+      place(r, c, S.aiColor, "local", `${ch.name} 連續兩次選了不合法的位置，這一手由本機規則代下。`);
+    }
+  } catch (e) {
+    if (e.name === "AbortError" || myGame !== S.gameId) return;
+    stopThinking();
+    S.busy = false; showRetry(true); render();
+    setStatus(e instanceof ApiError ? e.message : `發生未預期的錯誤：${e.message}`, "err");
+    return;
+  }
+  S.busy = false;
+  render(true);
+}
+
+function localTurn() {
+  if (S.over || S.turn !== S.aiColor || S.busy) return;
+  const [r, c] = localBestMove(S.board, S.aiColor);
+  place(r, c, S.aiColor, "local", "由本機規則代下（未呼叫 Claude）。");
+  showRetry(false);
+  render();
+}
+
+function humanMove(r, c) {
+  if (S.over || S.busy || S.turn !== S.humanColor) return;
+  if (S.board[r][c] !== EMPTY) return;
+  stopSpeaking();
+  S.hover = null;
+  place(r, c, S.humanColor, "human");
+  showRetry(false);
+  render();
+  if (!S.over) aiTurn();
+}
+
+function undo() {
+  if (S.busy || !S.history.some(m => m.by === "human")) return;
+  stopSpeaking();
+  if (S.counted) {
+    const winner = S.history[S.history.length - 1].p;
+    if (winner === S.humanColor) SESSION.wins.human--; else SESSION.wins.ai--;
+    S.counted = false;
+  }
+  // 退回到人類上一手之前
+  while (S.history.length) {
+    const m = S.history.pop();
+    S.board[m.r][m.c] = EMPTY;
+    if (m.by === "human") break;
+  }
+  S.over = false; S.winLine = null; S.turn = S.humanColor; S.pop = null;
+  showRetry(false);
+  render();
+}
+
+// ===== 棋盤繪製 =====
+const canvas = $("board"), ctx = canvas.getContext("2d");
+const SIZE = 620, PAD = 34, CELL = (SIZE - PAD * 2) / (N - 1);
+
+(function setupCanvas() {
+  const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+  canvas.width = SIZE * dpr; canvas.height = SIZE * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+})();
+
+const px = (i) => PAD + i * CELL;
+
+function drawStone(x, y, color, scale, alpha) {
+  const rad = CELL * 0.43 * scale;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  if (alpha === 1) { ctx.shadowColor = "rgba(0,0,0,.35)"; ctx.shadowBlur = 5; ctx.shadowOffsetY = 3; }
+  const g = ctx.createRadialGradient(x - rad * 0.35, y - rad * 0.35, rad * 0.1, x, y, rad);
+  if (color === BLACK) { g.addColorStop(0, "#777"); g.addColorStop(1, "#111"); }
+  else { g.addColorStop(0, "#fff"); g.addColorStop(1, "#d0d0d0"); }
+  ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2);
+  ctx.fillStyle = g; ctx.fill();
+  ctx.restore();
+  ctx.save(); ctx.globalAlpha = alpha;
+  ctx.strokeStyle = "#2b2140"; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+}
+
+function drawBoard(now) {
+  ctx.clearRect(0, 0, SIZE, SIZE);
+  const bg = ctx.createLinearGradient(0, 0, SIZE, SIZE);
+  bg.addColorStop(0, "#ffd98a"); bg.addColorStop(1, "#f2b65a");
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, SIZE, SIZE);
+  ctx.strokeStyle = "#7a4f1d"; ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  for (let i = 0; i < N; i++) {
+    ctx.moveTo(px(0), px(i)); ctx.lineTo(px(N - 1), px(i));
+    ctx.moveTo(px(i), px(0)); ctx.lineTo(px(i), px(N - 1));
+  }
+  ctx.stroke();
+  ctx.fillStyle = "#7a4f1d";
+  for (const [r, c] of [[3, 3], [3, 11], [7, 7], [11, 3], [11, 11]]) {
+    ctx.beginPath(); ctx.arc(px(c), px(r), 4, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.font = "bold 11px -apple-system, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (let i = 0; i < N; i++) {
+    ctx.fillText(String(i + 1), px(i), 13);
+    ctx.fillText(String(i + 1), 13, px(i));
+  }
+  if (S.hover && !S.over && !S.busy && S.turn === S.humanColor && S.board[S.hover[0]][S.hover[1]] === EMPTY) {
+    drawStone(px(S.hover[1]), px(S.hover[0]), S.humanColor, 1, 0.4);
+  }
+  const last = S.history[S.history.length - 1];
+  let animating = false;
+  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+    const v = S.board[r][c];
+    if (v === EMPTY) continue;
+    let scale = 1;
+    if (S.pop && S.pop.r === r && S.pop.c === c && !REDUCED) {
+      const t = Math.min(1, (now - S.pop.start) / 260);
+      // 彈一下再回到原尺寸
+      scale = t < 1 ? 0.6 + 0.4 * t + 0.3 * Math.sin(t * Math.PI) : 1;
+      if (t < 1) animating = true;
+    }
+    drawStone(px(c), px(r), v, Math.max(0.2, scale), 1);
+    if (last && last.r === r && last.c === c) {
+      ctx.beginPath(); ctx.arc(px(c), px(r), CELL * 0.13, 0, Math.PI * 2);
+      ctx.fillStyle = "#ff6b6b"; ctx.fill();
+    }
+  }
+  if (S.winLine) {
+    const pulse = REDUCED ? 0 : Math.sin(now / 180) * 2;
+    ctx.strokeStyle = "#ff3b6b"; ctx.lineWidth = 4;
+    for (const [r, c] of S.winLine) {
+      ctx.beginPath(); ctx.arc(px(c), px(r), CELL * 0.47 + pulse, 0, Math.PI * 2); ctx.stroke();
+    }
+    if (!REDUCED) animating = true;
+  }
+  return animating;
+}
+
+let rafId = 0;
+function paint() {
+  cancelAnimationFrame(rafId);
+  const loop = (now) => { if (drawBoard(now)) rafId = requestAnimationFrame(loop); };
+  loop(performance.now());
+}
+
+function shakeBoard() {
+  const el = $("boardCard");
+  el.classList.remove("shake"); void el.offsetWidth; el.classList.add("shake");
+}
+
+// 彩帶：你贏的時候放
+function confetti() {
+  if (REDUCED) return;
+  const cv = $("confetti"), c2 = cv.getContext("2d");
+  cv.width = window.innerWidth; cv.height = window.innerHeight;
+  const colors = ["#ff6b6b", "#ffc93c", "#1fb6a6", "#7a5cff", "#4cc9f0"];
+  const bits = Array.from({ length: 140 }, () => ({
+    x: Math.random() * cv.width, y: -20 - Math.random() * cv.height * 0.4,
+    vx: (Math.random() - 0.5) * 4, vy: 2 + Math.random() * 4,
+    w: 6 + Math.random() * 8, h: 8 + Math.random() * 10,
+    a: Math.random() * Math.PI, va: (Math.random() - 0.5) * 0.3, col: colors[(Math.random() * colors.length) | 0]
+  }));
+  const t0 = performance.now();
+  const step = (now) => {
+    c2.clearRect(0, 0, cv.width, cv.height);
+    for (const b of bits) {
+      b.x += b.vx; b.y += b.vy; b.a += b.va; b.vy += 0.04;
+      c2.save(); c2.translate(b.x, b.y); c2.rotate(b.a);
+      c2.fillStyle = b.col; c2.fillRect(-b.w / 2, -b.h / 2, b.w, b.h); c2.restore();
+    }
+    if (now - t0 < 3500) requestAnimationFrame(step); else c2.clearRect(0, 0, cv.width, cv.height);
+  };
+  requestAnimationFrame(step);
+}
+
+// ===== 畫面更新 =====
+function setStatus(text, cls) {
+  const el = $("status");
+  el.textContent = text;
+  el.className = "status" + (cls ? " " + cls : "");
+}
+
+function showRetry(on) { $("retryBox").style.display = on ? "flex" : "none"; }
+function colorName(p) { return p === BLACK ? "黑棋" : "白棋"; }
+// 花費內部以美金計算（API 以美金計價），顯示時依畫面上的匯率換成新台幣
+function fxRate() {
+  const v = parseFloat($("fx").value);
+  return Number.isFinite(v) && v > 0 ? v : 33;
+}
+function money(usd) {
+  const twd = usd * fxRate();
+  return "NT$" + twd.toFixed(twd >= 10 ? 2 : 3);
+}
+
+// 數字跳動到新值
+function countTo(el, to) {
+  const from = el._v || 0;
+  el._v = to;
+  if (REDUCED || from === to) { el.textContent = to.toLocaleString("en-US"); return; }
+  const t0 = performance.now(), dur = 450;
+  const step = (now) => {
+    if (el._v !== to) return;
+    const t = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - t, 3);
+    el.textContent = Math.round(from + (to - from) * e).toLocaleString("en-US");
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function renderUsage(flash) {
+  countTo($("moveIn"), S.move.input); countTo($("moveOut"), S.move.output);
+  countTo($("gameIn"), S.usage.input); countTo($("gameOut"), S.usage.output);
+  $("gameCost").textContent = money(S.usage.cost);
+  $("sessionLine").textContent = `本分頁累計 ${money(SESSION.usage.cost)}（${SESSION.requests} 次請求）`;
+  if (flash && !REDUCED) for (const id of ["tCost", "tMoveIn", "tMoveOut", "tGameIn", "tGameOut"]) {
+    const el = $(id); el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+  }
+}
+
+function renderLog() {
+  const ul = $("log");
+  ul.textContent = "";
+  const moves = S.history.map((m, i) => ({ m, n: i + 1 })).filter(x => x.m.by !== "human").reverse();
+  if (!moves.length) {
+    const li = document.createElement("li"); li.className = "note"; li.textContent = "尚無紀錄。"; ul.appendChild(li);
+    return;
+  }
+  for (const { m, n } of moves) {
+    const li = document.createElement("li");
+    const tag = document.createElement("span");
+    tag.className = "tag" + (m.by === "claude" ? "" : " local");
+    tag.textContent = m.by === "claude" ? (m.who || "對手") : "本機規則";
+    li.appendChild(tag);
+    li.appendChild(document.createTextNode(`第 ${n} 手 (${m.r + 1},${m.c + 1})：${m.reason}`));
+    ul.appendChild(li);
+  }
+}
+
+function lastTaunt() {
+  const m = [...S.history].reverse().find(x => x.by === "claude" && x.reason);
+  return m ? m.reason : "";
+}
+
+function renderBubble(pop) {
+  if (thinkTimer) return;
+  const el = $("bubble"), text = lastTaunt();
+  if (!text) { el.className = "bubble idle"; el.textContent = currentChar().idle; return; }
+  el.textContent = text;
+  el.className = "bubble";
+  if (pop && !REDUCED) { void el.offsetWidth; el.classList.add("pop"); }
+}
+
+function renderPlayers() {
+  $("humanStone").className = "stone " + (S.humanColor === BLACK ? "b" : "w");
+  $("aiStone").className = "stone " + (S.aiColor === BLACK ? "b" : "w");
+  const humanTurn = !S.over && S.turn === S.humanColor, aiTurnNow = !S.over && S.turn === S.aiColor;
+  $("pHuman").classList.toggle("active", humanTurn);
+  $("pAi").classList.toggle("active", aiTurnNow);
+  const ch = currentChar();
+  $("aiName").textContent = ch.name; $("oppTitle").textContent = ch.name;
+  $("avatar").style.background = ch.color; $("avatarBadge").textContent = ch.badge;
+  $("charNote").textContent = ch.note + "（由 Claude 扮演）";
+  $("retry").textContent = `重試讓 ${ch.name} 下這一手`;
+  document.title = `五子棋：人類 vs ${ch.name}`;
+  $("humanTurn").textContent = S.over ? "本局結束" : humanTurn ? "輪到你" : `等 ${ch.name}`;
+  $("aiTurn").textContent = S.over ? "本局結束" : aiTurnNow ? (S.busy ? "思考中" : "輪到它") : "等你下";
+  $("winsHuman").textContent = SESSION.wins.human;
+  $("winsAi").textContent = SESSION.wins.ai;
+}
+
+function render(popBubble) {
+  paint();
+  renderLog();
+  renderBubble(popBubble);
+  renderPlayers();
+  canvas.classList.toggle("wait", S.busy);
+  $("undo").disabled = S.busy || !S.history.some(m => m.by === "human");
+  if (S.over) {
+    if (S.winLine) {
+      const winner = S.history[S.history.length - 1].p;
+      setStatus(winner === S.humanColor ? currentChar().humanWin : currentChar().aiWin, "win");
+    } else setStatus("棋盤已滿，平手。", "win");
+  } else if (!S.busy && S.turn === S.humanColor) {
+    setStatus(`輪到你（${colorName(S.humanColor)}），點棋盤上的交叉點落子。`);
+  }
+}
+
+// ===== 事件 =====
+function cellFromEvent(e) {
+  const rect = canvas.getBoundingClientRect();
+  const x = (e.clientX - rect.left) * (SIZE / rect.width);
+  const y = (e.clientY - rect.top) * (SIZE / rect.height);
+  const c = Math.round((x - PAD) / CELL), r = Math.round((y - PAD) / CELL);
+  return inside(r, c) ? [r, c] : null;
+}
+canvas.addEventListener("click", (e) => { const cell = cellFromEvent(e); if (cell) humanMove(cell[0], cell[1]); });
+canvas.addEventListener("mousemove", (e) => {
+  const cell = cellFromEvent(e), a = S.hover;
+  if ((cell && a && cell[0] === a[0] && cell[1] === a[1]) || (!cell && !a)) return;
+  S.hover = cell; paint();
+});
+canvas.addEventListener("mouseleave", () => { if (S.hover) { S.hover = null; paint(); } });
+
+$("newGame").addEventListener("click", startGame);
+$("undo").addEventListener("click", undo);
+$("retry").addEventListener("click", aiTurn);
+$("localMove").addEventListener("click", localTurn);
+$("clearKey").addEventListener("click", () => { $("key").value = ""; });
+$("fx").addEventListener("input", () => renderUsage(false));
+for (const [id, c] of Object.entries(CHARACTERS)) {
+  const o = document.createElement("option");
+  o.value = id; o.textContent = "對手：" + c.name;
+  $("character").appendChild(o);
+}
+// 換角色隨時生效：名牌和頭像立刻換，下一手開始用新人設講話
+$("character").addEventListener("change", () => { stopSpeaking(); render(); });
+$("bubble").addEventListener("click", () => speak(lastTaunt()));
+$("voiceToggle").addEventListener("click", () => {
+  Voice.on = !Voice.on;
+  if (!Voice.on) stopSpeaking();
+  $("voiceToggle").textContent = Voice.on ? "語音：開" : "語音：關";
+  $("voiceToggle").setAttribute("aria-pressed", String(Voice.on));
+});
+
+if (Voice.supported) {
+  loadVoices();
+  speechSynthesis.addEventListener("voiceschanged", loadVoices);
+} else {
+  $("voice").disabled = true;
+  $("voiceNote").textContent = "這個瀏覽器不支援語音合成，對手的話只會顯示文字。";
+  $("voiceToggle").disabled = true;
+}
+
+startGame();
+</script>
+</body>
+</html>
